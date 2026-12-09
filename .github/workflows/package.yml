@@ -1,0 +1,79 @@
+name: package
+run-name: package ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ inputs.tag }}
+      - env:
+          GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}
+        run: >-
+          gh release view "$TAG" --repo "$SRC" > /dev/null 2>&1
+          || $Q release gh release create "$TAG" --repo "$SRC" --verify-tag --generate-notes
+
+  build:
+    name: build ${{ matrix.os }}
+    needs: release
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ inputs.tag }}
+      - run: $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: |
+          $Q build cargo build --release -q -p game
+          mkdir -p dist/pkg && cp target/release/"${SRC#*/}" dist/pkg/
+          (cd dist && mv pkg "${SRC#*/}" && tar -czf "pkg-linux.tar.gz" "${SRC#*/}")
+          f="dist/$(printf '%s' "${SRC#*/}" | sed 's/./\u&/')-${TAG}-linux-x86_64.tar.gz"; mv dist/pkg-linux.tar.gz "$f"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release -q -p game *>> "$env:LOG"
+          if ($LASTEXITCODE -ne 0) { Write-Output "build: failed"; exit $LASTEXITCODE }
+          Write-Output "build: ok"
+          $name = (Split-Path -Leaf $env:SRC); $cap = $name.Substring(0,1).ToUpper() + $name.Substring(1)
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "target/release/$name.exe" -DestinationPath "dist/$cap-$env:TAG-windows-x86_64.zip"
+      - if: runner.os == 'macOS'
+        run: $Q package bash scripts/package_macos.sh
+      - env:
+          GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}
+        run: $Q upload bash -c 'gh release upload "$TAG" dist/*.tar.gz dist/*.zip --repo "$SRC" --clobber 2>&1 || gh release upload "$TAG" dist/*.zip --repo "$SRC" --clobber || gh release upload "$TAG" dist/*.tar.gz --repo "$SRC" --clobber'
+      - if: failure()
+        run: $(command -v python3 || command -v python) .ci/.github/scripts/note.py "Package ${{ matrix.os }} failed" "$LOG"

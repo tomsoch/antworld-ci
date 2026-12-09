@@ -1,0 +1,325 @@
+name: ci
+run-name: ci ${{ inputs.mode || 'nightly' }}
+
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      sha:
+        required: false
+        default: main
+      mode:
+        required: false
+        default: main
+      pr:
+        required: false
+        default: ""
+      full_ci:
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ inputs.pr || inputs.mode || 'nightly' }}-${{ inputs.sha }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  NEXTEST_VERSION: 0.9.152
+  MODE: ${{ inputs.mode || 'nightly' }}
+  PR: ${{ inputs.pr }}
+
+jobs:
+  changes:
+    name: tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.tier.outputs.sha }}
+      run: ${{ steps.tier.outputs.run }}
+      behaviour: ${{ steps.tier.outputs.behaviour }}
+      full: ${{ steps.tier.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ inputs.sha || 'main' }}
+      - name: pending
+        env:
+          GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}
+          CONTEXT: ${{ (inputs.mode || 'nightly') == 'nightly' && 'public-ci/nightly' || 'public-ci' }}
+        run: >-
+          gh api "repos/$SRC/statuses/$SHA" -f state=pending -f context="$CONTEXT" -f description=running
+          -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+      - id: tier
+        env:
+          EVENT: ${{ (inputs.mode || 'nightly') == 'nightly' && 'schedule' || inputs.mode == 'pr' && 'pull_request' || 'push' }}
+          REF: ${{ inputs.mode == 'pr' && format('refs/pull/{0}/head', inputs.pr) || 'refs/heads/main' }}
+          ACTION: synchronize
+          LABEL: ""
+          FULL_CI_LABEL: ${{ inputs.full_ci || 'false' }}
+        run: |
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          $Q tier .github/scripts/ci_tier.sh
+          grep -E '^(run|behaviour|full)=' "$GITHUB_OUTPUT"
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - run: $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: $Q fmt cargo fmt --all -- --check
+      - run: $Q clippy cargo clippy --workspace --all-targets -q -- -D warnings
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI lint failed" "$LOG"
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - run: $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - run: $Q archive cargo nextest archive --workspace --archive-file nextest.tar.zst
+      - if: needs.changes.outputs.behaviour == 'true'
+        run: $Q seal t.bin nextest.tar.zst
+      - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.behaviour == 'true'
+        with:
+          name: t
+          path: t.bin
+          if-no-files-found: error
+          retention-days: 1
+      - run: >-
+          $Q test cargo nextest run --workspace --no-fail-fast
+          -E 'not test(golden_images) & not (package(sim) & test(/^tests::/))'
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI test failed" "$LOG"
+
+  test-sim:
+    name: shard ${{ matrix.partition }}
+    needs: [changes, test]
+    if: needs.changes.outputs.behaviour == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - uses: taiki-e/install-action@v2.90.11
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: t
+      - run: $Q open t.bin
+      - run: >-
+          $Q shard cargo-nextest nextest run --archive-file nextest.tar.zst --workspace-remap .
+          --partition hash:${{ matrix.partition }}/4 --no-fail-fast -E 'package(sim) & test(/^tests::/)'
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI sim shard ${{ matrix.partition }}/4 failed" "$LOG"
+
+  build:
+    name: build ${{ matrix.os }}
+    needs: [changes, lint, test, test-sim]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((inputs.mode || 'nightly') == 'nightly' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - run: $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: $Q build cargo build --release -q -p game
+      - if: failure()
+        run: $(command -v python3 || command -v python) .ci/.github/scripts/note.py "CI build ${{ matrix.os }} failed" "$LOG"
+
+  seeds-base:
+    needs: changes
+    if: needs.changes.outputs.behaviour == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - id: mb
+        run: echo "sha=$(git merge-base HEAD origin/main)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: .git/seeds-cache
+          key: s-${{ steps.mb.outputs.sha }}-${{ hashFiles('.github/workflows/seeds.yml') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: $Q worktree git worktree add --detach /tmp/base "${{ steps.mb.outputs.sha }}"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cd /tmp/base && $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          shared-key: seeds
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cd /tmp/base && $Q build cargo build --release -q -p tools
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cd /tmp/base && $Q base python3 "$GITHUB_WORKSPACE/scripts/seeds_cmp.py" --no-base 14 all
+      - run: $Q seal s.bin .git/seeds-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s-base
+          path: s.bin
+          if-no-files-found: error
+          retention-days: 1
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI seeds (base) failed" "$LOG"
+
+  seeds-head:
+    needs: changes
+    if: needs.changes.outputs.behaviour == 'true' && inputs.mode == 'pr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - run: $Q toolchain rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: seeds
+      - run: $Q build cargo build --release -q -p tools
+      - run: $Q head python3 scripts/seeds_cmp.py --no-base 14 all
+      - run: $Q seal s.bin .git/seeds-cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: s-head
+          path: s.bin
+          if-no-files-found: error
+          retention-days: 1
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI seeds (head) failed" "$LOG"
+
+  seeds:
+    needs: [changes, seeds-base, seeds-head]
+    if: needs.changes.outputs.behaviour == 'true' && inputs.mode == 'pr'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - uses: ./.ci/.github/actions/src
+        with:
+          token: ${{ secrets.ANTWORLD_TOKEN }}
+          ref: ${{ needs.changes.outputs.sha }}
+      - run: $Q worktree git worktree add --detach /tmp/base "$(git merge-base HEAD origin/main)"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: s-*
+          path: /tmp/s
+      - run: for f in /tmp/s/*/s.bin; do $Q open "$f"; done
+      - run: $Q seeds bash -c 'python3 scripts/seeds_cmp.py --base /tmp/base 14 all > "$RUNNER_TEMP/seeds.txt"'
+      - run: python3 .ci/.github/scripts/note.py "seeds_cmp 14 all (merge base → head)" "$RUNNER_TEMP/seeds.txt" seeds
+      - if: failure()
+        run: python3 .ci/.github/scripts/note.py "CI seeds failed" "$LOG"
+
+  report:
+    needs: [changes, lint, test, test-sim, build, seeds-base, seeds-head, seeds]
+    if: always() && needs.changes.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .ci
+      - env:
+          PAT: ${{ secrets.ANTWORLD_TOKEN }}
+          GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}
+          SHA: ${{ needs.changes.outputs.sha }}
+          CONTEXT: ${{ (inputs.mode || 'nightly') == 'nightly' && 'public-ci/nightly' || 'public-ci' }}
+          TIER: ${{ needs.changes.outputs.full == 'true' && '3' || needs.changes.outputs.behaviour == 'true' && '2' || '1' }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          SRC=$(gh api 'user/repos?per_page=100' -q '[.[] | select(.private)][0].full_name')
+          echo "::add-mask::$SRC"; echo "::add-mask::${SRC#*/}"
+          read -r state desc < <(python3 - <<'PY'
+          import json, os
+          needs = json.loads(os.environ["RESULTS"])
+          bad = [k for k, v in needs.items() if v["result"] in ("failure", "cancelled")]
+          ok = [k for k, v in needs.items() if v["result"] == "success"]
+          print("failure" if bad else "success",
+                f"tier {os.environ['TIER']}: " + (("failed: " + ", ".join(bad)) if bad else f"{len(ok)} jobs ok"))
+          PY
+          )
+          echo "$state $desc"
+          gh api "repos/$SRC/statuses/$SHA" -f state="$state" -f context="$CONTEXT" -f description="$desc" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null

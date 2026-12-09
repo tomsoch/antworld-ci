@@ -1,0 +1,35 @@
+name: src
+description: checkout
+inputs:
+  token:
+    required: true
+  ref:
+    required: false
+    default: main
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PAT: ${{ inputs.token }}
+        REF: ${{ inputs.ref }}
+      run: |
+        [ -n "$PAT" ] || { echo "::error::token missing"; exit 1; }
+        SRC=$(GH_TOKEN=$PAT gh api 'user/repos?per_page=100' -q '[.[] | select(.private)][0].full_name')
+        [ -n "$SRC" ] || { echo "::error::no source"; exit 1; }
+        echo "::add-mask::$SRC"
+        echo "::add-mask::${SRC#*/}"
+        AUTH=$(printf 'x-access-token:%s' "$PAT" | base64 | tr -d '\n')
+        echo "::add-mask::$AUTH"
+        echo "SRC=$SRC" >> "$GITHUB_ENV"
+        echo "PAT=$PAT" >> "$GITHUB_ENV"
+        git init -q
+        git remote add origin "https://github.com/$SRC.git"
+        git config http.https://github.com/.extraheader "AUTHORIZATION: basic $AUTH"
+        git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+        git checkout -q --detach "$(git rev-parse -q --verify "origin/$REF" || git rev-parse --verify "$REF^{commit}")"
+        echo ".ci/" >> .git/info/exclude
+        echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        echo "LOG=$RUNNER_TEMP/log.txt" >> "$GITHUB_ENV"
+        echo "Q=bash .ci/.github/scripts/q.sh" >> "$GITHUB_ENV"
+        echo "ok"
