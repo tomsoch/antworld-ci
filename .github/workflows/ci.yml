@@ -88,7 +88,7 @@ jobs:
       - run: $Q fmt cargo fmt --all -- --check
       - run: $Q clippy cargo clippy --workspace --all-targets -q -- -D warnings
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI lint failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI lint failed" "$LOG" fail-${{ github.job }}
 
   test:
     needs: changes
@@ -122,7 +122,7 @@ jobs:
           $Q test cargo nextest run --workspace --no-fail-fast
           -E 'not test(golden_images) & not (package(sim) & test(/^tests::/))'
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI test failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI test failed" "$LOG" fail-${{ github.job }}
 
   test-sim:
     name: shard ${{ matrix.partition }}
@@ -153,7 +153,7 @@ jobs:
           $Q shard cargo-nextest nextest run --archive-file nextest.tar.zst --workspace-remap .
           --partition hash:${{ matrix.partition }}/4 --no-fail-fast -E 'package(sim) & test(/^tests::/)'
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI sim shard ${{ matrix.partition }}/4 failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI sim shard ${{ matrix.partition }}/4 failed" "$LOG" fail-${{ github.job }}
 
   build:
     name: build ${{ matrix.os }}
@@ -180,7 +180,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: $Q build cargo build --release -q -p game
       - if: failure()
-        run: $(command -v python3 || command -v python) .ci/.github/scripts/note.py "CI build ${{ matrix.os }} failed" "$LOG"
+        run: $(command -v python3 || command -v python) "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI build ${{ matrix.os }} failed" "$LOG" fail-${{ github.job }}
 
   seeds-base:
     needs: changes
@@ -227,7 +227,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI seeds (base) failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds (base) failed" "$LOG" fail-${{ github.job }}
 
   seeds-head:
     needs: changes
@@ -261,7 +261,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI seeds (head) failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds (head) failed" "$LOG" fail-${{ github.job }}
 
   seeds:
     needs: [changes, seeds-base, seeds-head]
@@ -288,9 +288,9 @@ jobs:
           path: /tmp/s
       - run: for f in /tmp/s/*/s.bin; do $Q open "$f"; done
       - run: $Q seeds bash -c 'python3 scripts/seeds_cmp.py --base /tmp/base 14 all > "$RUNNER_TEMP/seeds.txt"'
-      - run: python3 .ci/.github/scripts/note.py "seeds_cmp 14 all (merge base → head)" "$RUNNER_TEMP/seeds.txt" seeds
+      - run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "seeds_cmp 14 all (merge base → head)" "$RUNNER_TEMP/seeds.txt" seeds
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "CI seeds failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds failed" "$LOG" fail-${{ github.job }}
 
   report:
     needs: [changes, lint, test, test-sim, build, seeds-base, seeds-head, seeds]

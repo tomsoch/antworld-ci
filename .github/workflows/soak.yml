@@ -58,9 +58,9 @@ jobs:
           fi
           grep '^flagged=' "$GITHUB_OUTPUT"
       - if: steps.soak.outputs.flagged != '0' && steps.soak.outcome == 'success'
-        run: python3 .ci/.github/scripts/note.py "Soak ${{ inputs.days || '40' }} days" "$(ls "$RUNNER_TEMP"/soak.md "$RUNNER_TEMP"/soak.log 2>/dev/null | head -1)"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "Soak ${{ inputs.days || '40' }} days" "$(ls "$RUNNER_TEMP"/soak.md "$RUNNER_TEMP"/soak.log 2>/dev/null | head -1)"
       - if: failure()
-        run: python3 .ci/.github/scripts/note.py "Soak failed" "$LOG"
+        run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "Soak failed" "$LOG" fail-${{ github.job }}
       - if: always()
         env:
           GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}

@@ -76,4 +76,4 @@ jobs:
           GH_TOKEN: ${{ secrets.ANTWORLD_TOKEN }}
         run: $Q upload bash -c 'gh release upload "$TAG" dist/*.tar.gz dist/*.zip --repo "$SRC" --clobber 2>&1 || gh release upload "$TAG" dist/*.zip --repo "$SRC" --clobber || gh release upload "$TAG" dist/*.tar.gz --repo "$SRC" --clobber'
       - if: failure()
-        run: $(command -v python3 || command -v python) .ci/.github/scripts/note.py "Package ${{ matrix.os }} failed" "$LOG"
+        run: $(command -v python3 || command -v python) "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "Package ${{ matrix.os }} failed" "$LOG" fail-${{ github.job }}

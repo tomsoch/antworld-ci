@@ -31,5 +31,5 @@ runs:
         echo ".ci/" >> .git/info/exclude
         echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
         echo "LOG=$RUNNER_TEMP/log.txt" >> "$GITHUB_ENV"
-        echo "Q=bash .ci/.github/scripts/q.sh" >> "$GITHUB_ENV"
+        echo "Q=bash $GITHUB_WORKSPACE/.ci/.github/scripts/q.sh" >> "$GITHUB_ENV"
         echo "ok"
