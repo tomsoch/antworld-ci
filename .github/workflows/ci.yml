@@ -84,11 +84,30 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ needs.changes.outputs.sha }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-${{ github.job }}-
       - run: $Q fmt cargo fmt --all -- --check
       - run: $Q clippy cargo clippy --workspace --all-targets -q -- -D warnings
       - if: failure()
         run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI lint failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
 
   test:
     needs: changes
@@ -104,7 +123,17 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ needs.changes.outputs.sha }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-${{ github.job }}-
       - uses: taiki-e/install-action@v2.90.11
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
@@ -123,6 +152,15 @@ jobs:
           -E 'not test(golden_images) & not (package(sim) & test(/^tests::/))'
       - if: failure()
         run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI test failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
 
   test-sim:
     name: shard ${{ matrix.partition }}
@@ -177,10 +215,29 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ needs.changes.outputs.sha }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-${{ github.job }}-
       - run: $Q build cargo build --release -q -p game
       - if: failure()
         run: $(command -v python3 || command -v python) "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI build ${{ matrix.os }} failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
 
   seeds-base:
     needs: changes
@@ -211,10 +268,18 @@ jobs:
         run: $Q worktree git worktree add --detach /tmp/base "${{ steps.mb.outputs.sha }}"
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cd /tmp/base && $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with:
-          shared-key: seeds
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-seeds-
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cd /tmp/base && $Q build cargo build --release -q -p tools
       - if: steps.cache.outputs.cache-hit != 'true'
@@ -228,6 +293,15 @@ jobs:
           retention-days: 1
       - if: failure()
         run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds (base) failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
 
   seeds-head:
     needs: changes
@@ -248,9 +322,17 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ needs.changes.outputs.sha }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
         with:
-          shared-key: seeds
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-seeds-
       - run: $Q build cargo build --release -q -p tools
       - run: $Q head python3 scripts/seeds_cmp.py --no-base 14 all
       - run: $Q seal s.bin .git/seeds-cache
@@ -262,6 +344,15 @@ jobs:
           retention-days: 1
       - if: failure()
         run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds (head) failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
 
   seeds:
     needs: [changes, seeds-base, seeds-head]

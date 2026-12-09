@@ -54,7 +54,17 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ inputs.tag }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-${{ github.job }}-
       - if: runner.os == 'Linux'
         run: |
           $Q build cargo build --release -q -p game
@@ -77,3 +87,12 @@ jobs:
         run: $Q upload bash -c 'gh release upload "$TAG" dist/*.tar.gz dist/*.zip --repo "$SRC" --clobber 2>&1 || gh release upload "$TAG" dist/*.zip --repo "$SRC" --clobber || gh release upload "$TAG" dist/*.tar.gz --repo "$SRC" --clobber'
       - if: failure()
         run: $(command -v python3 || command -v python) "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "Package ${{ matrix.os }} failed" "$LOG" fail-${{ github.job }}
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-${{ github.job }}-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}

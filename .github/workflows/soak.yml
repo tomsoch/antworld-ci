@@ -39,9 +39,17 @@ jobs:
           token: ${{ secrets.ANTWORLD_TOKEN }}
           ref: ${{ inputs.ref || 'main' }}
       - run: $Q toolchain rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache/restore@v4
         with:
-          shared-key: seeds
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
+          restore-keys: |
+            r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-
+            r-${{ runner.os }}-seeds-
       - run: $Q build cargo build --release -q -p tools
       - id: soak
         env:
@@ -72,3 +80,12 @@ jobs:
           else state=success desc="no ! lines"; fi
           gh api "repos/$SRC/statuses/$SHA" -f state="$state" -f context=public-ci/soak -f description="$desc" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null
+      - uses: actions/cache/save@v4
+        if: success() && env.MODE != 'pr'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: r-${{ runner.os }}-seeds-${{ hashFiles('Cargo.lock') }}-${{ env.SHA }}
