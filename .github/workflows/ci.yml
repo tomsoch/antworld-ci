@@ -287,7 +287,7 @@ jobs:
           pattern: s-*
           path: /tmp/s
       - run: for f in /tmp/s/*/s.bin; do $Q open "$f"; done
-      - run: $Q seeds bash -c 'python3 scripts/seeds_cmp.py --base /tmp/base 14 all > "$RUNNER_TEMP/seeds.txt"'
+      - run: $Q seeds bash -c 'python3 scripts/seeds_cmp.py --base /tmp/base 14 all | grep -vE "^(head|base) /" > "$RUNNER_TEMP/seeds.txt"'
       - run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "seeds_cmp 14 all (merge base → head)" "$RUNNER_TEMP/seeds.txt" seeds
       - if: failure()
         run: python3 "$GITHUB_WORKSPACE/.ci/.github"/scripts/note.py "CI seeds failed" "$LOG" fail-${{ github.job }}
